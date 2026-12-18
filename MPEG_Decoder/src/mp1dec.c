@@ -97,7 +97,7 @@ int main(int argc, char *argv[])
 {
     const char *infile, *outfile;
     FILE *in;
-    void *wavOut;
+    void *wavOut = NULL;
     int format, bits_per_sample;
     uint32_t data_length;
     int input_size;
@@ -165,7 +165,7 @@ int main(int argc, char *argv[])
             calc_polyphase_synthese_fb(ch);    // polyphase filterbank   
         }
 
-        if(nFrame == 1)
+        if(nFrame == 0)
         {
             bits_per_sample = 16;
 
@@ -197,7 +197,10 @@ int main(int argc, char *argv[])
     } // end while(1)
 
     free(mp1dec);
-    wav_write_close(wavOut);
+    if(wavOut != NULL)
+    {
+        wav_write_close(wavOut);
+    }
     fclose(in);
 
     return 0;
