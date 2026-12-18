@@ -22,8 +22,6 @@ make clean; make
 
 -48 kHz only
 
--mpeg 1 header: encode and decode works fine but other mpeg conform decoder (ffmpeg) does not recognize my bitstreams. also decoder can not decode other mp1 conform bitstreams.
-
 -memory consumption needs to be optimized
 
 -clean up (coding style)
