@@ -295,7 +295,7 @@ int quantization_and_tx_frame(uint32_t bitrate);
 
 void usage(const char* name)
 {
-    fprintf(stderr, "%s in.wav out.mp1 bitrate\n", name);
+    fprintf(stderr, "%s in.wav out.mp1 [bitrate in kbps: 32..448 in steps of 32, default 192]\n", name);
 }
 
 int main(int argc, char *argv[])
@@ -323,6 +323,13 @@ int main(int argc, char *argv[])
     {
         // TODO: try float for bitrate instead of int
         bitrate = atoi(argv[optind + 2]);
+    }
+
+    // layer I allows 32..448 kbps in steps of 32 kbps
+    if (bitrate < 32 || bitrate > 448 || (bitrate % 32) != 0)
+    {
+        fprintf(stderr, "Error: bitrate %d kbps not supported. Use 32..448 kbps in steps of 32\n", bitrate);
+        return 1;
     }
 
     wavIn = wav_read_open(infile);

@@ -23,11 +23,10 @@
 #include <math.h>
 #include "init.h"
 
-//#define DEBUG
-#ifdef DEBUG
 #include <stdio.h>
-#endif
 #include <assert.h>
+
+//#define DEBUG
 
 #define CACHE_BITS  32
 
@@ -53,7 +52,6 @@ static uint32_t bufSize = 16*1024*1024;    // needs to be 2^x
 int quantization_and_tx_frame(uint32_t bitrate)
 {
     uint8_t n_band, scf_ind, sample, N;
-    int16_t number;
     uint32_t total_bit_leng = 0;    // total bits planed to use in current frame
 
     // mpeg conform header is attached to each frame
@@ -100,22 +98,8 @@ int quantization_and_tx_frame(uint32_t bitrate)
     mph.mpeg_header_bitwise.mpeg_version = 1;   // 1:MPEG Audio
     mph.mpeg_header_bitwise.layer = 3;          // 1:layer III, 2:layer II, 3:layer I
     mph.mpeg_header_bitwise.protection = 1;     // no crc added
-    uint8_t idx = 0;
-    switch(bitrate)
-    {
-        case  32 : idx = 1; break;
-        case  64 : idx = 2; break;
-        case  96 : idx = 3; break;
-        case 128 : idx = 4; break;
-        case 160 : idx = 5; break;
-        case 192 : idx = 6; break;
-        case 224 : idx = 7; break;
-        case 256 : idx = 8; break;
-        case 384 : idx = 12; break;
-        default : break;
-    }
-
-    mph.mpeg_header_bitwise.bitrate = idx;      // 1:32, 2:64, 3:96, 4:128, 5:160, 6:192, 7:224, 8:256, ..., 12:384 kbps
+    // layer I bitrate index n means n * 32 kbps (1..14), bitrate is checked in main()
+    mph.mpeg_header_bitwise.bitrate = bitrate / 32;
     mph.mpeg_header_bitwise.samplerate = 1;     // 0:44.1, 1:48, 2:32 kHz
     mph.mpeg_header_bitwise.padding = 0;        // no padding
     mph.mpeg_header_bitwise.priv = 0;           // not private
@@ -155,12 +139,11 @@ int quantization_and_tx_frame(uint32_t bitrate)
 #endif  
     }
 
-    // first 32 frame positions are the number of bits for each subband
-    for(n_band=0; n_band < BANDSIZE; n_band+=2)
+    // bit allocation of each subband: ISO code nb means nb+1 bits per sample, 0 means no bits
+    for(n_band=0; n_band < BANDSIZE; n_band++)
     {
-        writeBits(pFRAME1, BSPL[n_band] & 0xF, 4);
-        total_bit_leng += 4;
-        writeBits(pFRAME1, BSPL[n_band+1] & 0xF, 4);
+        uint32_t alloc_code = (BSPL[n_band] > 0) ? (BSPL[n_band] - 1) : 0;
+        writeBits(pFRAME1, alloc_code & 0xF, 4);
         total_bit_leng += 4;
     }
 
@@ -190,24 +173,40 @@ int quantization_and_tx_frame(uint32_t bitrate)
             N = BSPL[n_band];   // determine number of required bits in subband
 
             if(N > 0)
-            {   // quantize if bits are available TODO: is floor neccessary here?
-                number = (int16_t)floor( (S[n_band][sample]/(scf[n_band]*exp2LUT[BSPL[n_band]-2])) /*+ 0.5*/ );
-                writeBits(pFRAME1, (number & ((1<<N)-1)), N);
-#ifdef DEBUG
-                
-                int32_t maxPow2Signed = 1<<(N-1);
-                if (number > maxPow2Signed)
+            {
+                // ISO quantizer: 2^N-1 levels j = -(2^(N-1)-1)..2^(N-1)-1 with value 2*j/(2^N-1),
+                // code = j + 2^(N-1) - 1 (offset binary, all ones code is never used)
+                int32_t num_levels = (1 << N) - 1;
+                int32_t max_level = (1 << (N - 1)) - 1;
+                float x_norm = S[n_band][sample] / scf[n_band];
+                int32_t level = (int32_t)lroundf(x_norm * num_levels / 2.0f);
+                if(level > max_level)
                 {
-                    printf("y[%d][%d] = %d (%d bits)\t", sample, n_band, number, N);
-                    assert(0);
+                    level = max_level;
                 }
-#endif
+                else if(level < -max_level)
+                {
+                    level = -max_level;
+                }
+                writeBits(pFRAME1, (uint32_t)(level + max_level), N);
                 total_bit_leng += N;
             }
         }
     }
-    
-    // TODO: add ancillary data if desired
+
+    // fill the frame up to its fixed length with zero bits (ancillary data)
+    int32_t padding_bits = cb - 32 - (int32_t)total_bit_leng;
+    if(padding_bits < 0)
+    {
+        fprintf(stderr, "ERROR: frame uses %d bits, more than the frame length of %d bits\n",
+                32 + total_bit_leng, cb);
+    }
+    while(padding_bits > 0)
+    {
+        uint32_t chunk_bits = (padding_bits > 16) ? 16 : padding_bits;
+        writeBits(pFRAME1, 0, chunk_bits);
+        padding_bits -= chunk_bits;
+    }
 
     return validBits;
 }

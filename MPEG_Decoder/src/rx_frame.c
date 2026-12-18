@@ -140,7 +140,14 @@ int32_t rx_frame(FILE *in_file, Mp1Decoder *mp1dec)
             {
                 return -1;
             }
-            BSPL_rx[ch][n_band] = (uint32_t)bspl & mask;
+            // ISO code nb means nb+1 bits per sample, 0 means no bits, 15 is forbidden
+            uint32_t alloc_code = (uint32_t)bspl & mask;
+            if(alloc_code == 15)
+            {
+                fprintf(stderr, "ERROR: forbidden bit allocation code 15\n");
+                return -1;
+            }
+            BSPL_rx[ch][n_band] = (alloc_code > 0) ? (alloc_code + 1) : 0;
 
             tot_bits_rx += 4;
             scf_rx[ch][n_band] = 0;    // reset scf_rx
@@ -182,18 +189,47 @@ int32_t rx_frame(FILE *in_file, Mp1Decoder *mp1dec)
                 {
                     tot_bits_rx += N;
                     int32_t y;
-                    //const uint32_t mask = (1<<N)-1; // apply mask on y results in flip of sign
                     if(readBits(in_file, pFRAME1, N, &y))
                     {
                         return -1;
                     }
 
-                    y_rx[ch][sample][n_band] = (y * scf_rx[ch][n_band]/(1<<(N-1)));
+                    // ISO dequantization: level j = code - 2^(N-1) + 1, value = 2*j/(2^N-1) * scf
+                    int32_t code = y & ((1 << N) - 1);
+                    int32_t level = code - (1 << (N - 1)) + 1;
+                    y_rx[ch][sample][n_band] = 2.0f * level * scf_rx[ch][n_band] / ((1 << N) - 1);
                 }
             }
         }
     }
-    
+
+    // skip the rest of the frame (ancillary data / padding). layer I: bitrate index n means n * 32 kbps
+    uint32_t bitrate_idx = mp1dec->mph.mpeg_header_bitwise.bitrate;
+    if(bitrate_idx == 0 || bitrate_idx == 15)
+    {
+        fprintf(stderr, "ERROR: free format or invalid bitrate index %u not supported\n", bitrate_idx);
+        return -1;
+    }
+    int32_t frame_bits = 32 * ((12 * bitrate_idx * 32000) / mp1dec->sample_rate
+                               + mp1dec->mph.mpeg_header_bitwise.padding);
+    int32_t used_bits = 32 + tot_bits_rx + ((0 == mp1dec->mph.mpeg_header_bitwise.protection) ? 16 : 0);
+    int32_t skip_bits = frame_bits - used_bits;
+    if(skip_bits < 0)
+    {
+        fprintf(stderr, "ERROR: frame data (%d bits) longer than frame length (%d bits)\n", used_bits, frame_bits);
+        return -1;
+    }
+    while(skip_bits > 0)
+    {
+        int32_t dummy;
+        int32_t chunk_bits = (skip_bits > 16) ? 16 : skip_bits;
+        if(readBits(in_file, pFRAME1, chunk_bits, &dummy))
+        {
+            break;  // end of file inside padding: the audio data of this frame is complete
+        }
+        skip_bits -= chunk_bits;
+    }
+
     return (tot_bits_rx);
 }
 

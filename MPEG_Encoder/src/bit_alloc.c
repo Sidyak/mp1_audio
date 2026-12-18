@@ -44,7 +44,8 @@ void bit_alloc(int bitrate, int fs, int bps)
 
 //    SMR_over_0dB=0;
     compr_rate = (fs*bps)/(bitrate*1e3); // TODO: e.g. 48*16/196 = 3.9 -> 3, so using round?
-    cb = (12*BANDSIZE*bps)/compr_rate;
+    // ISO 11172-3 layer I frame length: 12 * bitrate / fs slots of 32 bit (padding slot not used)
+    cb = 32 * ((12 * bitrate * 1000) / fs);
     // Berechnung des MNR fuer gegebenes (minimales) SMR (Signal- zu Mithoerschwellenabstand)
     for(n_band=0;n_band < BANDSIZE;n_band++)
     {
